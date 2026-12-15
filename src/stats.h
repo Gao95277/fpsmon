@@ -14,6 +14,7 @@ struct StatsSnapshot
     double fps        = 0.0;     // 最近 1 秒平均帧率
     double low1       = 0.0;     // 30 秒窗口 1% low
     double frameMs    = 0.0;     // 最近 1 秒平均帧时间
+    double maxFrameMs = 0.0;     // 最近 1 秒最慢单帧帧时间
     size_t sampleCount = 0;      // 窗口内样本数
     double windowSec  = 0.0;     // 窗口实际覆盖秒数
 };
@@ -63,15 +64,18 @@ public:
 
         // --- 最近 1 秒平均帧率：用帧时间累加，避免"数帧数"的窗口量化误差 ---
         double sumMs = 0.0;
+        double maxMs = 0.0;
         size_t n = 0;
         for (auto it = frames_.rbegin(); it != frames_.rend(); ++it) {
             sumMs += it->ms;
+            if (it->ms > maxMs) maxMs = it->ms;
             ++n;
             if (sumMs >= 1000.0) break;
         }
         if (n == 0 || sumMs <= 0.0) return s;
         s.fps = 1000.0 * double(n) / sumMs;
         s.frameMs = sumMs / double(n);
+        s.maxFrameMs = maxMs;
 
         // --- 1% low：窗口内最慢 1% 帧的平均帧时间，再换算帧率 ---
         size_t total = frames_.size();

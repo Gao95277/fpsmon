@@ -9,6 +9,7 @@ add_executable(fpsmon WIN32
     src/overlay.cpp
     src/frame_source.cpp
     src/sysinfo.cpp
+    src/llmlog.cpp
     src/app.rc
 )
 

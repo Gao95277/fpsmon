@@ -11,6 +11,7 @@
 #include "frame_source.h"
 #include "stats.h"
 #include "sysinfo.h"
+#include "llmlog.h"
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -64,6 +65,8 @@ static DWORD        g_lastFgPid = 0;
 static int          g_tick = 0;
 static bool         g_debug = false;
 static bool         g_followAny = false;   // 调试用：不跟随前台，改为跟随帧数最多的进程
+static bool         g_stdout = false;      // --stdout：把运行日志同步打到标准输出，供实时读取
+static LlmLog       g_llm;
 static NOTIFYICONDATAW g_nid{};
 static UINT g_taskbarCreated = 0;  // Explorer 重启广播，收到后重建托盘图标
 static HWND g_msgHwnd = nullptr;   // 隐藏普通窗口：托盘回调 / 菜单所有者 / 刷新定时器
@@ -180,6 +183,25 @@ static void OnTick()
     v.gpuValid = g_sysInfo.gpuValid;
     g_overlay.Render(v);
 
+    // 给人和大模型读的日志（默认常开；只读已有数据，不改动统计与显示）
+    {
+        LlmTick lt;
+        lt.fgPid = fg;
+        lt.valid = s.valid;
+        lt.fps = s.fps;
+        lt.low1 = s.low1;
+        lt.frameMs = s.frameMs;
+        lt.maxFrameMs = s.maxFrameMs;
+        lt.cpu = g_sysInfo.cpuPct;
+        lt.gpu = g_sysInfo.gpuValid ? g_sysInfo.gpuPct : -1.0;
+        lt.ram = g_sysInfo.memPct;
+        lt.vramDedMb = g_sysInfo.vramValid ? g_sysInfo.vramDedMb : -1.0;
+        lt.vramShrMb = g_sysInfo.vramValid ? g_sysInfo.vramShrMb : -1.0;
+        lt.nowQpc = now.QuadPart;
+        lt.qpcFreq = FrameSource::Instance().QpcFreq();
+        g_llm.Tick(lt);
+    }
+
     if (g_debug) {
         char buf[512];
         if (s.valid) {
@@ -242,6 +264,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
         if (fopen_s(&f, "fpsmon.log", "w") == 0 && f) fclose(f);   // 清空旧日志
     }
     if (cmdLine && wcsstr(cmdLine, L"--follow-any")) g_followAny = true;
+    if (cmdLine && wcsstr(cmdLine, L"--stdout")) g_stdout = true;
 
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
@@ -261,6 +284,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     g_stats.SetQpcFreq(FrameSource::Instance().QpcFreq());
     g_stats.Reset();
     g_sys.Init();
+    g_llm.Init(g_stdout);
 
     if (g_debug) {
         char buf[512];
@@ -288,6 +312,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
 
     KillTimer(g_msgHwnd, TIMER_TICK_ID);
     RemoveTrayIcon();
+    g_llm.Shutdown();
     FrameSource::Instance().Stop();
     g_sys.Shutdown();
     g_overlay.Destroy();

@@ -67,7 +67,7 @@ cmake --build build --config Release
 
 ```bash
 cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE /utf-8 \
-   /Fe:fpsmon.exe src\main.cpp src\overlay.cpp src\frame_source.cpp src\sysinfo.cpp
+   /Fe:fpsmon.exe src\main.cpp src\overlay.cpp src\frame_source.cpp src\sysinfo.cpp src\llmlog.cpp
 ```
 
 输出单个 exe，无运行时依赖。
@@ -82,6 +82,42 @@ cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE /utf-8 \
 - 退出
 
 横条完全不接收鼠标，点击、拖动、滚轮全部穿透到下层窗口。
+
+## 运行日志（默认开启，供人或大模型分析掉帧）
+
+程序启动后自动在 exe 同目录写两份日志，不需要任何参数：
+
+- **`fpsmon_recent.log`** — 滚动保留最近 300 秒，始终只有几十 KB，一次读完就能分析"刚才掉帧"
+- **`logs\fpsmon_YYYY-MM-DD.log`** — 当天全量追加
+
+每秒一行，外加事件行，都是纯文本（UTF-8，`\r\n` 换行）：
+
+```
+06:01:23 -   GAME  NMS.exe              37332  62.5  22.3   16.0   38.2   98   23   63   7798    2542
+06:01:24 DIP GAME  NMS.exe              37332  37.0  22.5   27.1   61.0   98   25   63   7778    2542
+06:01:31 -   STALL NMS.exe              37332    --    --     --     --    0    2   63   7778    2542
+06:01:43 EVENT switch NMS.exe(37332) -> WorkBuddy.exe(38844)
+06:01:44 -   OUT   WorkBuddy.exe        38844    --    --     --     --    3   20   60   1286     242
+```
+
+| 列 | 含义 |
+|---|---|
+| time | 本地时间 HH:MM:SS |
+| flag | `-` 正常；`DIP` 该秒帧率低于此前 10 秒中位数 25% 以上，或单帧最慢 ≥50ms 且 ≥3 倍该秒平均帧时间 |
+| state | `GAME` 前台窗口正在出帧；`STALL` 前台窗口此前在出帧但已停止出帧（卡死/最小化）；`OUT` 前台窗口不交帧（桌面/普通程序） |
+| app / pid | 前台窗口的进程名 / PID（不记录窗口标题） |
+| fps / low1 | 最近 1 秒平均帧率 / 30 秒窗口 1% low |
+| fms_avg / fms_max | 最近约 1 秒平均帧时间 / 最慢单帧帧时间（毫秒） |
+| gpu / cpu / ram | 整机 GPU 3D 引擎 / CPU / 内存占用百分比 |
+| vram_ded / vram_shr | 显存专用 / 共享占用合计（MB） |
+
+`EVENT` 行记录：`watch` 开始监视的前台程序、`switch` 前台切换、`exit` 旧前台进程已退出、
+`stall` 停止出帧、`resume` 恢复出帧、`start` / `stop` 本程序启停。
+文件开头有 `#` 注释说明列含义，按时间顺序读即可：切到桌面后最后几行是 `OUT`，
+往上找到最后一段 `GAME` / `STALL` 就是刚才的游戏，再看那几秒的 fps、帧时间、硬件占用。
+
+带 `--stdout` 启动会同时把同样的行打到标准输出，便于被别的程序实时读取。日志只往 exe
+所在目录写，不需要管理员权限；目录不可写时静默跳过，不影响横条。
 
 ## 已知限制
 
@@ -99,7 +135,8 @@ src/
   main.cpp          入口、托盘、定时刷新
   frame_source.h/cpp ETW 采集
   stats.h           帧时间统计（纯计算）
-  sysinfo.h/cpp     CPU / GPU / 内存采样
+  sysinfo.h/cpp     CPU / GPU / 内存 / 显存采样
+  llmlog.h/cpp      运行日志（每秒一行 + 事件行，滚动 + 按天全量）
   overlay.h/cpp     置顶透明窗口 + Direct2D 绘制
   app.rc / app.ico  应用图标（托盘 / 窗口 / exe 共用，资源 ID 1）
 tools/
